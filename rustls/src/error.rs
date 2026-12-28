@@ -313,6 +313,8 @@ pub enum PeerMisbehaved {
     UnsolicitedServerHelloExtension,
     WrongGroupForKeyShare,
     UnsolicitedEchExtension,
+    ApplicationSettingsForUnofferedProtocol,
+    ApplicationSettingsWithEarlyData,
 }
 
 impl From<PeerMisbehaved> for Error {

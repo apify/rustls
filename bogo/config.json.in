@@ -55,7 +55,7 @@
     "TLS-ECH-Client-Reject-ResumeInnerSession-TLS13": "assumes no outer GREASE PSK, we send GREASE PSK",
     "TLS-ECH-Client-RejectUnusableConfig-*": "TODO: no support for rejecting unusable ECH configs",
 #endif
-    "ALPS-*": "no ALPS support yet",
+    "ALPS-*": "client-side ALPS needs an `impit` fingerprint, which the shim does not set",
     "NPN-*": "no NPN support, never",
     "NoCheckClientCertificateTypes": "we don't check TLS1.2 CertificateRequest.certificate_types",
     "CheckClientCertificateTypes": "we don't check TLS1.2 CertificateRequest.certificate_types",
@@ -79,7 +79,7 @@
     "PostQuantumEnabledByDefaultForAServer": "*ring* has no ML-KEM",
     "PostQuantumEnabledByDefaultInClients": "*ring* has no ML-KEM",
 #endif
-    "ExtraClientEncryptedExtension-*": "we don't implement ALPS",
+    "ExtraClientEncryptedExtension-*": "we don't implement ALPS on the server",
     "Server-JDK11*": "workarounds for oracle engineering quality",
     "Client-RejectJDK11DowngradeRandom": "workarounds for oracle engineering quality",
     "SendUnsolicitedSCTOnCertificate-TLS13": "SCT stapling not supported",

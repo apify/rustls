@@ -31,7 +31,7 @@ use crate::msgs::enums::{ExtensionType, KeyUpdateRequest, NamedGroup};
 use crate::msgs::handshake::{
     CERTIFICATE_MAX_SIZE_LIMIT, CertificatePayloadTls13, ClientExtensions, EchConfigPayload,
     HandshakeMessagePayload, HandshakePayload, KeyShareEntry, NewSessionTicketPayloadTls13,
-    PresharedKeyBinder, PresharedKeyIdentity, PresharedKeyOffer, ServerExtensions,
+    PresharedKeyBinder, PresharedKeyIdentity, PresharedKeyOffer, ProtocolName, ServerExtensions,
     ServerHelloPayload,
 };
 use crate::msgs::message::{Message, MessagePayload};
@@ -415,7 +415,18 @@ pub(super) fn prepare_resumption(
     // The EarlyData extension MUST be supplied together with the
     // PreSharedKey extension.
     let max_early_data_size = resuming_session.max_early_data_size();
-    if config.enable_early_data && max_early_data_size > 0 && !doing_retry {
+    // Early data implies the ALPS state of the session, so we must still support that. Our
+    // settings are always empty, so they can't differ.
+    let alps_compatible = match resuming_session.alps_protocol() {
+        Some(protocol) => exts
+            .application_settings
+            .iter()
+            .chain(&exts.application_settings_new)
+            .flatten()
+            .any(|offered| offered == protocol),
+        None => true,
+    };
+    if config.enable_early_data && max_early_data_size > 0 && !doing_retry && alps_compatible {
         cx.data
             .early_data
             .enable(max_early_data_size as usize);
@@ -504,6 +515,46 @@ fn validate_encrypted_extensions(
     Ok(())
 }
 
+/// Checks the server's ALPS extension (draft-vvv-tls-alps) the way BoringSSL does.
+///
+/// Returns the codepoint it used, if any: the server then expects our own settings in an
+/// `EncryptedExtensions` message ahead of the rest of our second flight.
+///
+/// This must be called after ALPN processing. A codepoint we didn't send has already been
+/// refused by `validate_encrypted_extensions`.
+fn process_alps(
+    common: &mut CommonState,
+    hello: &ClientHelloDetails,
+    exts: &ServerExtensions<'_>,
+) -> Result<Option<ExtensionType>, Error> {
+    let Some(codepoint) = exts.alps_codepoint() else {
+        return Ok(None);
+    };
+
+    // The settings are for the selected ALPN protocol, which must be one we offered ALPS for.
+    let offered = common
+        .alpn_protocol
+        .as_ref()
+        .is_some_and(|selected| hello.alps_protocols.contains(selected));
+    if !offered {
+        return Err(common.send_fatal_alert(
+            AlertDescription::IllegalParameter,
+            PeerMisbehaved::ApplicationSettingsForUnofferedProtocol,
+        ));
+    }
+
+    // With early data, both sides' settings carry over from the previous connection, and neither
+    // sends them again.
+    if exts.early_data_ack.is_some() {
+        return Err(common.send_fatal_alert(
+            AlertDescription::IllegalParameter,
+            PeerMisbehaved::ApplicationSettingsWithEarlyData,
+        ));
+    }
+
+    Ok(Some(codepoint))
+}
+
 struct ExpectEncryptedExtensions {
     config: Arc<ClientConfig>,
     resuming_session: Option<persist::Tls13ClientSessionValue>,
@@ -542,6 +593,15 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                 .map(|protocol| protocol.as_ref()),
             self.config.check_selected_alpn,
         )?;
+        cx.data.alps_codepoint = process_alps(cx.common, &self.hello, exts)?;
+        cx.data.alps_protocol = match (cx.data.alps_codepoint, &self.resuming_session) {
+            (Some(_), _) => cx.common.alpn_protocol.clone(),
+            // Accepting early data implies the session's ALPS state.
+            (None, Some(session)) if exts.early_data_ack.is_some() => {
+                session.alps_protocol().cloned()
+            }
+            _ => None,
+        };
         hs::process_client_cert_type_extension(
             cx.common,
             &self.config,
@@ -1373,6 +1433,28 @@ fn emit_certverify_tls13(
     Ok(())
 }
 
+/// Sends our side of ALPS: like Chrome's, our settings are empty.
+fn emit_client_encrypted_extensions_tls13(
+    flight: &mut HandshakeFlightTls13<'_>,
+    alps_codepoint: ExtensionType,
+) {
+    let settings = Some(Payload::empty());
+    let extensions = match alps_codepoint {
+        ExtensionType::ApplicationSettingsNew => ServerExtensions {
+            application_settings_new: settings,
+            ..ServerExtensions::default()
+        },
+        _ => ServerExtensions {
+            application_settings: settings,
+            ..ServerExtensions::default()
+        },
+    };
+
+    flight.add(HandshakeMessagePayload(
+        HandshakePayload::EncryptedExtensions(Box::new(extensions)),
+    ));
+}
+
 fn emit_finished_tls13(flight: &mut HandshakeFlightTls13<'_>, verify_data: &crypto::hmac::Tag) {
     let verify_data_payload = Payload::new(verify_data.as_ref());
 
@@ -1453,6 +1535,11 @@ impl State<ClientConnectionData> for ExpectFinished {
         }
 
         let mut flight = HandshakeFlightTls13::new(&mut st.transcript);
+
+        // If the server negotiated ALPS, our settings come first in the flight.
+        if let Some(alps_codepoint) = cx.data.alps_codepoint.take() {
+            emit_client_encrypted_extensions_tls13(&mut flight, alps_codepoint);
+        }
 
         /* Send our authentication/finished messages.  These are still encrypted
          * with our handshake keys. */
@@ -1545,6 +1632,7 @@ impl State<ClientConnectionData> for ExpectFinished {
             _cert_verified: st.cert_verified,
             _sig_verified: st.sig_verified,
             _fin_verified: fin,
+            alps_protocol: cx.data.alps_protocol.take(),
         };
 
         Ok(match cx.common.is_quic() {
@@ -1571,6 +1659,8 @@ struct ExpectTraffic {
     _cert_verified: verify::ServerCertVerified,
     _sig_verified: verify::HandshakeSignatureValid,
     _fin_verified: verify::FinishedMessageVerified,
+    /// The ALPN protocol that ALPS was negotiated for, to remember in tickets.
+    alps_protocol: Option<ProtocolName>,
 }
 
 impl ExpectTraffic {
@@ -1602,6 +1692,8 @@ impl ExpectTraffic {
                 .max_early_data_size
                 .unwrap_or_default(),
         );
+
+        value.set_alps_protocol(self.alps_protocol.clone());
 
         if cx.is_quic() {
             if let Some(sz) = nst.extensions.max_early_data_size {
@@ -1826,6 +1918,30 @@ mod tests {
             context: PayloadU8::new(Vec::new()),
             entries: vec![entry],
         }
+    }
+
+    #[test]
+    fn alps_rejected_with_early_data() {
+        let h2 = ProtocolName::from(b"h2".to_vec());
+        let mut hello = ClientHelloDetails::new(vec![h2.clone()], 0);
+        hello.alps_protocols = vec![h2.clone()];
+        let mut common = CommonState::new(Side::Client);
+        common.alpn_protocol = Some(h2);
+
+        let mut exts = ServerExtensions {
+            application_settings_new: Some(Payload::empty()),
+            ..ServerExtensions::default()
+        };
+        assert_eq!(
+            process_alps(&mut common, &hello, &exts),
+            Ok(Some(ExtensionType::ApplicationSettingsNew))
+        );
+
+        exts.early_data_ack = Some(());
+        assert_eq!(
+            process_alps(&mut common, &hello, &exts),
+            Err(PeerMisbehaved::ApplicationSettingsWithEarlyData.into())
+        );
     }
 
     #[test]

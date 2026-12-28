@@ -36,6 +36,8 @@ impl<'a> ServerCertDetails<'a> {
 
 pub(super) struct ClientHelloDetails {
     pub(super) alpn_protocols: Vec<ProtocolName>,
+    /// The protocols we offered ALPS for.
+    pub(super) alps_protocols: Vec<ProtocolName>,
     pub(super) sent_extensions: Vec<ExtensionType>,
     pub(super) extension_order_seed: u16,
     pub(super) offered_cert_compression: bool,
@@ -46,6 +48,7 @@ impl ClientHelloDetails {
     pub(super) fn new(alpn_protocols: Vec<ProtocolName>, extension_order_seed: u16) -> Self {
         Self {
             alpn_protocols,
+            alps_protocols: Vec::new(),
             sent_extensions: Vec::new(),
             extension_order_seed,
             offered_cert_compression: false,

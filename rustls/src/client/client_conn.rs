@@ -18,8 +18,8 @@ use crate::enums::{CipherSuite, ProtocolVersion, SignatureScheme};
 use crate::error::Error;
 use crate::kernel::KernelConnection;
 use crate::log::trace;
-use crate::msgs::enums::NamedGroup;
-use crate::msgs::handshake::ClientExtensionsInput;
+use crate::msgs::enums::{ExtensionType, NamedGroup};
+use crate::msgs::handshake::{ClientExtensionsInput, ProtocolName};
 use crate::msgs::persist;
 use crate::suites::{ExtractedSecrets, SupportedCipherSuite};
 use crate::sync::Arc;
@@ -1079,6 +1079,10 @@ impl std::error::Error for EarlyDataError {}
 pub struct ClientConnectionData {
     pub(super) early_data: EarlyData,
     pub(super) ech_status: EchStatus,
+    /// The ALPS codepoint the server negotiated, until we've sent our own settings.
+    pub(super) alps_codepoint: Option<ExtensionType>,
+    /// The ALPN protocol that ALPS applies to on this connection, if negotiated.
+    pub(super) alps_protocol: Option<ProtocolName>,
 }
 
 impl ClientConnectionData {
@@ -1086,6 +1090,8 @@ impl ClientConnectionData {
         Self {
             early_data: EarlyData::new(),
             ech_status: EchStatus::NotOffered,
+            alps_codepoint: None,
+            alps_protocol: None,
         }
     }
 }
