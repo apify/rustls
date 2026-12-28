@@ -1005,11 +1005,11 @@ extension_struct! {
 
         /// ALPS extension (old codepoint 17513)
         ExtensionType::ApplicationSettings =>
-            pub(crate) application_settings: Option<PayloadU16>,
+            pub(crate) application_settings: Option<Vec<ProtocolName>>,
 
         /// ALPS extension (new codepoint 17613, used by Chrome 136+)
         ExtensionType::ApplicationSettingsNew =>
-            pub(crate) application_settings_new: Option<PayloadU16>,
+            pub(crate) application_settings_new: Option<Vec<ProtocolName>>,
 
         /// Trust Anchor IDs (draft-ietf-tls-trust-anchor-ids, codepoint 0xca34)
         ExtensionType::TrustAnchors =>
@@ -1344,6 +1344,16 @@ extension_struct! {
         /// Encrypted inner client hello response (draft-ietf-tls-esni)
         ExtensionType::EncryptedClientHello =>
             pub(crate) encrypted_client_hello_ack: Option<ServerEncryptedClientHello>,
+
+        /// Settings for the selected ALPN protocol (ALPS, old codepoint 17513)
+        ///
+        /// The client also sends this, in its own `EncryptedExtensions`.
+        ExtensionType::ApplicationSettings =>
+            pub(crate) application_settings: Option<Payload<'a>>,
+
+        /// Settings for the selected ALPN protocol (ALPS, new codepoint 17613)
+        ExtensionType::ApplicationSettingsNew =>
+            pub(crate) application_settings_new: Option<Payload<'a>>,
     } + {
         pub(crate) unknown_extensions: BTreeSet<u16>,
     }
@@ -1369,6 +1379,8 @@ impl ServerExtensions<'_> {
             early_data_ack,
             ticket_request,
             encrypted_client_hello_ack,
+            application_settings,
+            application_settings_new,
             unknown_extensions,
         } = self;
         ServerExtensions {
@@ -1389,7 +1401,20 @@ impl ServerExtensions<'_> {
             early_data_ack,
             ticket_request,
             encrypted_client_hello_ack,
+            application_settings: application_settings.map(|x| x.into_owned()),
+            application_settings_new: application_settings_new.map(|x| x.into_owned()),
             unknown_extensions,
+        }
+    }
+
+    /// The codepoint of the ALPS extension, if there is one.
+    pub(crate) fn alps_codepoint(&self) -> Option<ExtensionType> {
+        if self.application_settings_new.is_some() {
+            Some(ExtensionType::ApplicationSettingsNew)
+        } else if self.application_settings.is_some() {
+            Some(ExtensionType::ApplicationSettings)
+        } else {
+            None
         }
     }
 }

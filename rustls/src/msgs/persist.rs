@@ -78,6 +78,7 @@ pub struct Tls13ClientSessionValue {
     max_early_data_size: u32,
     pub(crate) common: ClientSessionCommon,
     quic_params: PayloadU16,
+    alps_protocol: Option<ProtocolName>,
 }
 
 impl Tls13ClientSessionValue {
@@ -107,6 +108,7 @@ impl Tls13ClientSessionValue {
                 client_creds,
             ),
             quic_params: PayloadU16::new(Vec::new()),
+            alps_protocol: None,
         }
     }
 
@@ -137,6 +139,15 @@ impl Tls13ClientSessionValue {
     pub fn quic_params(&self) -> Vec<u8> {
         self.quic_params.0.clone()
     }
+
+    pub(crate) fn set_alps_protocol(&mut self, protocol: Option<ProtocolName>) {
+        self.alps_protocol = protocol;
+    }
+
+    /// The protocol that ALPS was negotiated for, which early data on this session implies.
+    pub(crate) fn alps_protocol(&self) -> Option<&ProtocolName> {
+        self.alps_protocol.as_ref()
+    }
 }
 
 impl core::ops::Deref for Tls13ClientSessionValue {
@@ -155,6 +166,7 @@ impl fmt::Debug for Tls13ClientSessionValue {
             max_early_data_size,
             common,
             quic_params,
+            alps_protocol,
         } = self;
 
         f.debug_struct("Tls13ClientSessionValue")
@@ -163,6 +175,7 @@ impl fmt::Debug for Tls13ClientSessionValue {
             .field("max_early_data_size", max_early_data_size)
             .field("common", common)
             .field("quic_params", quic_params)
+            .field("alps_protocol", alps_protocol)
             .finish()
     }
 }

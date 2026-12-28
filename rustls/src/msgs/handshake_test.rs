@@ -849,6 +849,8 @@ fn sample_server_hello_payload() -> ServerHelloPayload {
             transport_parameters_draft: None,
             client_certificate_type: Some(CertificateType::RawPublicKey),
             server_certificate_type: Some(CertificateType::RawPublicKey),
+            application_settings: Some(Payload::new(vec![1, 2, 3])),
+            application_settings_new: Some(Payload::new(vec![1, 2, 3])),
             unknown_extensions: Default::default(),
         }),
     }

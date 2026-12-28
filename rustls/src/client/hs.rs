@@ -277,17 +277,29 @@ fn emit_client_hello_for_retry(
             exts.signed_certificate_timestamp = Some(());
         }
 
-        if ext_config.application_settings {
-            // hack - to avoid `Unexpected Message` when communicating with BoringSSL-based servers,
-            // we cannot send an actual ALPN protocol name list
-            let application_settings: PayloadU16 =
-                PayloadU16::new(vec![0x05, 0x69, 0x6d, 0x70, 0x69, 0x74]);
+        // ALPS depends on ALPN and TLS 1.3, so leave out what the server couldn't negotiate.
+        let alps_protocols: Vec<ProtocolName> = exts
+            .protocols
+            .iter()
+            .flatten()
+            .filter(|protocol| {
+                supported_versions.tls13
+                    && ext_config.supported_versions
+                    && ext_config
+                        .alps_protocols
+                        .iter()
+                        .any(|alps| alps.as_slice() == protocol.as_ref())
+            })
+            .cloned()
+            .collect();
+        input.hello.alps_protocols = alps_protocols.clone();
+        if !alps_protocols.is_empty() {
             if ext_config.use_new_alps_codepoint {
                 // Use new ALPS codepoint (17613 / 0x44cd) for Chrome 136+
-                exts.application_settings_new = Some(application_settings);
+                exts.application_settings_new = Some(alps_protocols);
             } else {
                 // Use old ALPS codepoint (17513 / 0x4469)
-                exts.application_settings = Some(application_settings);
+                exts.application_settings = Some(alps_protocols);
             }
         }
 
@@ -921,6 +933,14 @@ impl State<ClientConnectionData> for ExpectServerHello {
 
         // Extract ALPN protocol
         if !cx.common.is_tls13() {
+            // ALPS can only be negotiated in TLS 1.3.
+            if server_hello.alps_codepoint().is_some() {
+                return Err(cx.common.send_fatal_alert(
+                    AlertDescription::UnsupportedExtension,
+                    PeerMisbehaved::UnsolicitedServerHelloExtension,
+                ));
+            }
+
             process_alpn_protocol(
                 cx.common,
                 &self.input.hello.alpn_protocols,

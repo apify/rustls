@@ -311,8 +311,12 @@ pub struct TlsExtensionsConfig {
     pub grease_first_and_last: bool,
     /// Whether to send signed_certificate_timestamp extension
     pub signed_certificate_timestamp: bool,
-    /// Whether to send application_settings extension
-    pub application_settings: bool,
+    /// Protocols to offer ALPS (draft-vvv-tls-alps, the `application_settings` extension) for,
+    /// e.g. `vec![b"h2".to_vec()]` for Chrome. Our own settings are always empty, like Chrome's.
+    ///
+    /// Like Chrome, only the ones also offered in ALPN are sent, and only when offering TLS 1.3.
+    /// With none left (or none configured, the default), the extension isn't sent.
+    pub alps_protocols: Vec<Vec<u8>>,
     /// Whether to use new ALPS codepoint (17613) instead of old (17513)
     /// Chrome 136+ uses the new codepoint
     pub use_new_alps_codepoint: bool,
@@ -651,6 +655,9 @@ impl TlsFingerprint {
         )
     }
 }
+
+#[cfg(test)]
+mod alps_tests;
 
 #[cfg(test)]
 mod tests {
